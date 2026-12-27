@@ -1,0 +1,11 @@
+{
+  "name": "shopify-sync-test",
+  "version": "1.0.0",
+  "description": "Does your stock stay right when Shopify webhooks come late, twice or not at all? 200 order changes, three ways of handling them, results anyone can repeat.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "author": "Akash Muni (https://akashmuni.com)",
+  "engines": { "node": ">=24" },
+  "scripts": { "start": "node src/main.mjs", "test": "node --test" }
+}

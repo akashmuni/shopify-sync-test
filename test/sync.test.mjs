@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { play } from '../src/run.mjs';
+import { Shop, sign } from '../src/shop.mjs';
+import { StockSystem } from '../src/stock.mjs';
+import { Careful, genuine } from '../src/sync.mjs';
+
+test('the plan has exactly 200 changes and is the same every time', () => {
+  const a = Shop.plan({ count: 200, seed: 3, start: 0 }), b = Shop.plan({ count: 200, seed: 3, start: 0 });
+  assert.equal(a.length, 200);
+  assert.deepEqual(a, b);
+  assert.ok(['orders/create', 'orders/updated', 'orders/cancelled'].every((t) => a.some((e) => e.topic === t)));
+});
+
+test('only a correct signature on the exact bytes is accepted', () => {
+  const body = '{"id":1}', good = sign(body, 's');
+  assert.equal(genuine(Buffer.from(body), good, 's'), true);
+  assert.equal(genuine(Buffer.from('{"id": 1}'), good, 's'), false);
+  assert.equal(genuine(Buffer.from(body), good, 'other'), false);
+  for (const h of [undefined, '', 'x', good + good]) assert.equal(genuine(Buffer.from(body), h, 's'), false);
+});
+
+test('fake messages are refused and change nothing', async () => {
+  for (const v of ['simple', 'remembers', 'careful']) {
+    const x = await play(v, 'forged', { http: true });
+    assert.deepEqual([x.refused, x.unitsOff], [20, 0]);
+  }
+});
+
+test('the faults are real: the simple version goes wrong', async () => {
+  for (const f of ['repeated', 'newId', 'late', 'missing', 'lostAnswer', 'outage', 'all']) assert.ok((await play('simple', f)).unitsOff > 0, f);
+});
+
+test('the careful version ends right after every fault it can handle', async () => {
+  for (const f of ['clean', 'repeated', 'newId', 'late', 'missing', 'lostAnswer', 'restarts', 'outage', 'all']) {
+    const x = await play('careful', f, { seed: 42 });
+    assert.deepEqual([x.unitsOff, x.stillWrong], [0, false], f);
+  }
+});
+
+test('its known weak spot: a stock system that cannot spot a repeat', async () => {
+  assert.ok((await play('careful', 'noKeys')).unitsOff > 0);
+});
+
+test('stopped between sending a move and hearing back, it does not count twice', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sync-test-')), file = join(dir, 's.db');
+  const shop = new Shop({ secret: 's', start: 0 }), order = { id: 1, updated_at: new Date(0).toISOString(), cancelled_at: null, line_items: [{ sku: 'SKU-01', current_quantity: 3 }] };
+  shop.apply({ order });
+  let lose = true;
+  const stock = new StockSystem({ initial: 10, loseAnswer: () => lose });
+  let app = new Careful({ shop, stock, file, start: 0 });
+  app.receive({ order }); app.work(); app.close();
+  assert.equal(stock.stock['SKU-01'], 7);
+  lose = false;
+  app = new Careful({ shop, stock, file, start: 0 });
+  app.work(); app.work(); app.close();
+  assert.equal(stock.stock['SKU-01'], 7);
+  // The next change still gets through.
+  shop.apply({ order: { ...order, cancelled_at: new Date(1).toISOString() } });
+  app = new Careful({ shop, stock, file, start: 0 });
+  app.receive({ order }); app.work(); app.close();
+  assert.equal(stock.stock['SKU-01'], 10);
+  rmSync(dir, { recursive: true });
+});
