@@ -17,22 +17,26 @@ class PretendShopify {
     const body = JSON.stringify(o), id = `m${++this.n}`;
     this.sending.push(fetch(this.url, { method: 'POST', body, headers: { 'x-shopify-topic': topic, 'x-shopify-webhook-id': id, 'x-shopify-event-id': id, 'x-shopify-triggered-at': o.updated_at, 'x-shopify-hmac-sha256': sign(body, SECRET) } }).then((r) => r.status));
   }
-  async newOrder(lines) { const o = { id: 5000 + this.orders.size, cancelled_at: null, line_items: lines.map((l) => ({ sku: l.sku, current_quantity: l.quantity })) }; this.orders.set(o.id, o); this.send('orders/create', o); return o.id; }
-  async changeQuantity(id, sku, q) { const o = this.orders.get(id); o.line_items.find((l) => l.sku === sku).current_quantity = q; this.send('orders/updated', o); }
+  // A real store sends "updated" just before "created" for a new order.
+  async newOrder(lines) { const o = { id: 5000 + this.orders.size, cancelled_at: null, line_items: lines.map((l) => ({ sku: l.sku, current_quantity: l.quantity })) }; this.orders.set(o.id, o); this.send('orders/updated', o); await this.sending.at(-1); this.send('orders/create', o); return o.id; }
+  async changeQuantity(id, sku, q) { const o = this.orders.get(id), l = o.line_items.find((l) => l.sku === sku); if (!l.current_quantity) throw new Error('The line item cannot be edited because it is removed'); l.current_quantity = q; this.send('orders/updated', o); }
   async cancel(id) { const o = this.orders.get(id); o.cancelled_at = new Date().toISOString(); this.send('orders/cancelled', o); }
 }
 
 test('the real-store run, rehearsed', async () => {
   const shop = new PretendShopify();
-  const x = await runLive({ shop, secret: SECRET, count: 80, every: 200, overlap: 1000, lateBy: 400, settle: 1500, tick: 20, orderGap: 5, changeGap: 25, say() {}, setAddress: (p) => { shop.url = `http://127.0.0.1:${p}/webhooks`; } });
+  const x = await runLive({ shop, secret: SECRET, count: 80, every: 200, overlap: 1000, lateBy: 400, settle: 1500, tick: 20, orderGap: 5, changeGap: 25, say() {}, setAddress: (p) => { shop.url = shop.address = `http://127.0.0.1:${p}/webhooks`; } });
   assert.equal(x.changes.create + x.changes.edit + x.changes.cancel, 80);
-  assert.equal(x.messages.count, 80);
+  assert.equal(x.messages.count, 80 + x.changes.create);
   assert.deepEqual(x.errors, []);
+  assert.ok(x.address.checks > 0 && x.address.failed === 0);
+  assert.equal(x.ordersNeverAnnounced, 0);
   const off = (fault, version) => x.table.find((t) => t.fault === fault && t.version === version).unitsOff;
   for (const t of x.table.filter((t) => t.version === 'careful')) assert.equal(t.unitsOff, 0, t.fault);
-  assert.equal(off('asSent', 'simple'), 0);
+  assert.equal(off('asSent', 'compares'), 0);
+  assert.ok(off('asSent', 'simple') > 0);
   for (const f of ['repeated', 'missing', 'lostAnswer', 'all']) assert.ok(off(f, 'simple') > 0, f);
-  assert.equal(off('repeated', 'remembers'), 0);
+  for (const f of ['missing', 'lostAnswer', 'all']) assert.ok(off(f, 'compares') > 0, `compares ${f}`);
 });
 
 test('the web server refuses bad signatures and other pages', async () => {

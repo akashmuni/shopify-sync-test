@@ -1,4 +1,4 @@
-// Three ways to keep the stock system in step with the store. Same webhooks, same faults, different care.
+// Four ways to keep the stock system in step with the store. Same webhooks, same faults, different care.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { MINUTE } from './shop.mjs';
@@ -20,6 +20,7 @@ export function wanted(o) {
 /** 1. Does the work as each message arrives and trusts what the message says. */
 export class Simple {
   constructor({ stock }) { this.stock = stock; this.last = new Map(); }
+  // Counts an order in full when it is "created". Reasonable, but a real store announces a new order twice.
   receive({ topic, order }) {
     const before = topic === 'orders/create' ? {} : this.last.get(order.id) ?? {}, now = wanted(order);
     this.last.set(order.id, now);
@@ -39,8 +40,13 @@ export class RemembersIds extends Simple {
   receive(m) { if (this.ids.has(m.id)) return; this.ids.add(m.id); super.receive(m); }
 }
 
+/** 3. Simple, but it compares every message with what it last knew about the order, whatever the message is called. */
+export class Compares extends Simple {
+  receive({ order }) { super.receive({ topic: 'any', order }); }
+}
+
 /**
- * 3. Treats a message as a hint, never as the truth.
+ * 4. Treats a message as a hint, never as the truth.
  *    - Saves the order number and answers straight away. The work happens after.
  *    - Asks the store what the order looks like now, so late and mixed-up messages cannot do harm.
  *    - Writes down each stock move with its own key before sending it, so a lost answer can be tried again safely.

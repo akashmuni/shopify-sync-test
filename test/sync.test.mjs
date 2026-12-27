@@ -24,9 +24,9 @@ test('only a correct signature on the exact bytes is accepted', () => {
 });
 
 test('fake messages are refused and change nothing', async () => {
-  for (const v of ['simple', 'remembers', 'careful']) {
-    const x = await play(v, 'forged', { http: true });
-    assert.deepEqual([x.refused, x.unitsOff], [20, 0]);
+  for (const v of ['simple', 'remembers', 'compares', 'careful']) {
+    const x = await play(v, 'forged', { http: true }), without = await play(v, 'clean');
+    assert.deepEqual([x.refused, x.unitsOff], [20, without.unitsOff], v);
   }
 });
 
@@ -41,7 +41,14 @@ test('the careful version ends right after every fault it can handle', async () 
   }
 });
 
-test('its known weak spot: a stock system that cannot spot a repeat', async () => {
+test('comparing with the last known order is enough on a good day only', async () => {
+  assert.equal((await play('compares', 'clean')).unitsOff, 0);
+  // A repeat that comes after newer news brings the old numbers back.
+  for (const f of ['repeated', 'late', 'missing', 'lostAnswer', 'outage', 'all']) assert.ok((await play('compares', f)).unitsOff > 0, f);
+  assert.ok((await play('simple', 'clean')).unitsOff > 0);
+});
+
+test('the careful version has a known weak spot: a stock system that cannot spot a repeat', async () => {
   assert.ok((await play('careful', 'noKeys')).unitsOff > 0);
 });
 

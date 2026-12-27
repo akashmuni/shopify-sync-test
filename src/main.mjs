@@ -26,8 +26,8 @@ await Promise.all(Array.from({ length: 4 }, async () => {
 }));
 const table = names.map((n) => got[n].row), all = names.flatMap((n) => got[n].all);
 const cell = (x) => x.unitsOff ? `${x.wrongProducts} of 12 wrong, ${x.unitsOff} units` : 'All right';
-const md = ['| What goes wrong | ' + Object.values(VERSIONS).join(' | ') + ' |', '|---|---|---|---|', ...table.map((r) => `| ${FAULTS[r.fault].name} | ${Object.keys(VERSIONS).map((v) => cell(r[v])).join(' | ')} |`)].join('\n');
-const md2 = ['| What goes wrong | ' + Object.values(VERSIONS).map((v) => v + ', right at the end').join(' | ') + ' | Careful, longest time wrong |', '|---|---|---|---|---|', ...table.map((r) => `| ${FAULTS[r.fault].name} | ${Object.keys(VERSIONS).map((v) => `${r[v].seedsRight} of ${SEEDS}`).join(' | ')} | ${r.careful.worstMinutes} min |`)].join('\n');
+const md = ['| What goes wrong | ' + Object.values(VERSIONS).join(' | ') + ' |', '|---|---|---|---|---|', ...table.map((r) => `| ${FAULTS[r.fault].name} | ${Object.keys(VERSIONS).map((v) => cell(r[v])).join(' | ')} |`)].join('\n');
+const md2 = ['| What goes wrong | ' + Object.values(VERSIONS).map((v) => v + ', right at the end').join(' | ') + ' | Careful, longest time wrong |', '|---|---|---|---|---|---|', ...table.map((r) => `| ${FAULTS[r.fault].name} | ${Object.keys(VERSIONS).map((v) => `${r[v].seedsRight} of ${SEEDS}`).join(' | ')} | ${r.careful.worstMinutes} min |`)].join('\n');
 writeFileSync(new URL('../RESULTS.md', import.meta.url), `# Results\n\nMade by \`npm start\`. Stock at the end of one run of 200 order changes over 12 products, sent over HTTP:\n\n${md}\n\nThe same test with ${SEEDS} other sets of orders:\n\n${md2}\n`);
 writeFileSync(new URL('../results.json', import.meta.url), JSON.stringify({ table, runs: all }, null, 1) + '\n');
 console.log(md + '\n\n' + md2);

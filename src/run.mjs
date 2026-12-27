@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Shop, SKUS, MINUTE, random } from './shop.mjs';
 import { StockSystem } from './stock.mjs';
-import { Simple, RemembersIds, Careful, genuine } from './sync.mjs';
+import { Simple, RemembersIds, Compares, Careful, genuine } from './sync.mjs';
 
 const SECRET = 'test-secret-not-a-real-one', START = Date.UTC(2026, 11, 28, 4), INITIAL = 1000, EVENTS = 200;
 // Shopify tries 8 more times over 4 hours. The exact gaps are not published, so these are a guess that adds up to 4 hours.
@@ -24,11 +24,13 @@ export const FAULTS = {
   outage: { name: 'App is down for 5 hours, and Shopify removes the webhook', stops: [[60, 360]] },
   all: { name: 'Everything at once', repeat: 0.2, late: 0.25, lose: 0.1, forge: 20, loseAnswer: 0.1, stops: [[60, 360], [420, 422], [480, 482]] },
 };
-export const VERSIONS = { simple: 'Simple', remembers: 'Remembers ids', careful: 'Careful' };
+export const VERSIONS = { simple: 'Simple', remembers: 'Remembers ids', compares: 'Compares', careful: 'Careful' };
 
 function deliveries(events, f, r) {
   const out = [];
-  for (const e of events) {
+  // A real store sends "updated" about a quarter of a second before "created" and before "cancelled" (seen on our test store, 28 December 2026).
+  const sent = events.flatMap((e) => e.topic === 'orders/updated' ? [e] : [{ ...e, at: e.at - 250, topic: 'orders/updated', webhookId: `${e.webhookId}-u` }, e]);
+  for (const e of sent) {
     // The same random numbers are drawn whatever the fault, so every run sees the same orders and the same luck.
     const [lost, late, wait, twice, gap] = [r(), r(), r(), r(), r()];
     if (lost < (f.lose ?? 0)) continue;
@@ -49,7 +51,7 @@ export async function play(version, fault, { seed = 7, http = false } = {}) {
   const shop = new Shop({ secret: SECRET, start: START });
   const stock = new StockSystem({ initial: INITIAL, loseAnswer: () => rLost() < (f.loseAnswer ?? 0), keys: !f.noKeys });
   const dir = mkdtempSync(join(tmpdir(), 'sync-')), file = join(dir, 'state.db');
-  const open = () => version === 'careful' ? new Careful({ shop, stock, file, start: START }) : version === 'remembers' ? new RemembersIds({ stock }) : new Simple({ stock });
+  const open = () => version === 'careful' ? new Careful({ shop, stock, file, start: START }) : version === 'remembers' ? new RemembersIds({ stock }) : version === 'compares' ? new Compares({ stock }) : new Simple({ stock });
   let app = open(), refused = 0;
   const handle = (raw, h) => {
     if (!genuine(raw, h['x-shopify-hmac-sha256'], SECRET)) { refused++; return 401; }

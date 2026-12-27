@@ -1,7 +1,7 @@
 {
   "name": "shopify-sync-test",
   "version": "1.0.0",
-  "description": "Does your stock stay right when Shopify webhooks come late, twice or not at all? 200 order changes, three ways of handling them, results anyone can repeat.",
+  "description": "Does your stock stay right when Shopify webhooks come late, twice or not at all? Four ways of handling them, on a real test store and on a pretend one, with results anyone can repeat.",
   "type": "module",
   "private": true,
   "license": "MIT",

@@ -3,7 +3,7 @@
 import { createServer } from 'node:http';
 import { SKUS, random } from './shop.mjs';
 import { StockSystem } from './stock.mjs';
-import { Simple, RemembersIds, Careful, genuine, wanted } from './sync.mjs';
+import { Simple, RemembersIds, Compares, Careful, genuine, wanted } from './sync.mjs';
 
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 export const LIVE_FAULTS = {
@@ -14,6 +14,7 @@ export const LIVE_FAULTS = {
   lostAnswer: { name: 'Stock system does the work, but 1 in 10 answers is lost', loseAnswer: 0.1 },
   all: { name: 'All of these at once', repeat: 0.2, late: 0.25, lose: 0.1, loseAnswer: 0.1 },
 };
+export const LIVE_VERSIONS = { simple: 'Simple', remembers: 'Remembers ids', compares: 'Compares', careful: 'Careful' };
 const INITIAL = 1000;
 
 /** The web server Shopify talks to. While `closed` is true it answers 503, like an app that is down. */
@@ -48,7 +49,7 @@ export async function trade({ shop, variants, count, seed, orderGap = 13_000, ch
       const id = await shop.newOrder(lines);
       open.push({ id, lines }); made.push(id); done.create++;
     } else {
-      const o = open[Math.floor(r() * open.length)], l = o.lines[Math.floor(r() * o.lines.length)];
+      const o = open[Math.floor(r() * open.length)], still = o.lines.filter((x) => x.quantity), l = still[Math.floor(r() * still.length)]; // Shopify won't edit a line that was removed.
       // An order with nothing left on it can't be edited back in every case, so cancel it instead.
       const next = (l.quantity + 1 + Math.floor(r() * 3)) % 5, left = o.lines.reduce((n, x) => n + (x === l ? next : x.quantity), 0);
       if (roll < 0.85 && left) { await shop.changeQuantity(o.id, l.sku, next); l.quantity = next; done.edit++; }
@@ -69,9 +70,9 @@ export async function truth(shop, ids) {
 
 export async function runLive({ shop, port = 0, secret, count = 60, seed = 7, every = 60_000, overlap = 120_000, lateBy = 120_000, settle = 240_000, tick = 1000, setAddress, orderGap, changeGap, say = console.log }) {
   const start = Date.now(), r = random(seed + 99), apps = [], timers = new Set(), errors = [];
-  for (const [fault, f] of Object.entries(LIVE_FAULTS)) for (const version of ['simple', 'remembers', 'careful']) {
+  for (const [fault, f] of Object.entries(LIVE_FAULTS)) for (const version of Object.keys(LIVE_VERSIONS)) {
     const rLost = random(seed + 500), stock = new StockSystem({ initial: INITIAL, loseAnswer: () => rLost() < (f.loseAnswer ?? 0) });
-    apps.push({ fault, version, stock, app: version === 'careful' ? new Careful({ shop, stock, start, every, overlap }) : version === 'remembers' ? new RemembersIds({ stock }) : new Simple({ stock }) });
+    apps.push({ fault, version, stock, app: version === 'careful' ? new Careful({ shop, stock, start, every, overlap }) : version === 'remembers' ? new RemembersIds({ stock }) : version === 'compares' ? new Compares({ stock }) : new Simple({ stock }) });
   }
   const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
   const web = await listen({ port, secret, onMessage(m) {
@@ -87,7 +88,9 @@ export async function runLive({ shop, port = 0, secret, count = 60, seed = 7, ev
   await setAddress?.(web.port);
   await shop.subscribe();
   const added = shop.subscribedAgain;
-  let on = true;
+  // A public address can quietly die, and that would look like Shopify losing messages. Ask it all the time: our own server answers 404 to a plain visit.
+  let on = true; const address = { checks: 0, failed: 0 };
+  const knock = (async () => { while (on && shop.address) { address.checks++; const s = await fetch(shop.address, { signal: AbortSignal.timeout(8000) }).then((x) => x.status, () => 0); if (s !== 404) address.failed++; await wait(5000); } })();
   const loops = apps.filter((a) => a.version === 'careful').map(async ({ app }) => {
     // One loop per app, so its work never overlaps itself.
     while (on) { try { await app.sweep(Date.now()); await app.work(); } catch (e) { errors.push(String(e.message).slice(0, 200)); } await wait(tick); }
@@ -99,10 +102,10 @@ export async function runLive({ shop, port = 0, secret, count = 60, seed = 7, ev
     ({ made, done } = await trade({ shop, variants, count, seed, orderGap, changeGap, say }));
     say('waiting for things to settle');
     await wait(settle);
-  } finally { on = false; await Promise.all(loops); timers.forEach(clearTimeout); await web.close(); }
+  } finally { on = false; await Promise.all([...loops, knock]); timers.forEach(clearTimeout); await web.close(); }
   const right = await truth(shop, made);
   const table = apps.map((a) => { const off = SKUS.map((s) => Math.abs(right[s] - a.stock.stock[s])); return { fault: a.fault, version: a.version, wrongProducts: off.filter(Boolean).length, unitsOff: off.reduce((x, y) => x + y, 0) }; });
-  return { minutes: (Date.now() - start) / 60_000, changes: done, table, messages: messages(web.log), refused: web.state.refused, webhooksAddedAgain: shop.subscribedAgain - added, storeReads: shop.reads, errors, log: web.log };
+  return { minutes: (Date.now() - start) / 60_000, changes: done, table, messages: messages(web.log), ordersNeverAnnounced: made.filter((id) => !web.log.some((l) => l.order === id)).length, address, refused: web.state.refused, webhooksAddedAgain: shop.subscribedAgain - added, storeReads: shop.reads, errors, log: web.log };
 }
 
 /** What can be learned from the messages themselves. */
