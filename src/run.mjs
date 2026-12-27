@@ -86,7 +86,7 @@ export async function play(version, fault, { seed = 7, http = false } = {}) {
       if (d.fake) m.headers['x-shopify-hmac-sha256'] = Buffer.from('made up'.padEnd(32, '!')).toString('base64');
       await send(m);
     }
-    if (!isDown) { app.sweep(now); app.work(); }
+    if (!isDown) { await app.sweep(now); await app.work(); }
     const t = shop.truth(INITIAL);
     if (SKUS.some((s) => t[s] !== stock.stock[s])) longest = Math.max(longest, ++wrongFor); else wrongFor = 0;
   }

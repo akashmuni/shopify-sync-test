@@ -64,6 +64,7 @@ export class Shop {
   }
 
   // What an app can ask the store.
+  subscribe() { this.subscribed = true; }
   order(id) { this.reads++; return structuredClone(this.orders.get(id)); }
   updatedSince(ms) { this.reads++; return [...this.orders.values()].filter((o) => Date.parse(o.updated_at) >= ms).map((o) => o.id); }
 

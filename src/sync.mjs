@@ -10,7 +10,12 @@ export function genuine(raw, header, secret) {
 }
 
 // Shopify keeps a removed line on the order with current_quantity 0, so every line that ever counted is still here.
-const wanted = (o) => Object.fromEntries(o.line_items.map((l) => [l.sku, o.cancelled_at ? 0 : l.current_quantity]));
+// The same product can be on two lines, so add them up.
+export function wanted(o) {
+  const out = {};
+  for (const l of o.line_items) out[l.sku] = (out[l.sku] ?? 0) + (o.cancelled_at ? 0 : l.current_quantity);
+  return out;
+}
 
 /** 1. Does the work as each message arrives and trusts what the message says. */
 export class Simple {
@@ -46,19 +51,21 @@ export class Careful {
     Object.assign(this, { shop, stock, every, overlap });
     this.db = new DatabaseSync(file);
     this.db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
-      CREATE TABLE IF NOT EXISTS todo (order_id INTEGER PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS todo (order_id INTEGER PRIMARY KEY, news INTEGER);
       CREATE TABLE IF NOT EXISTS done (order_id INTEGER, sku TEXT, qty INTEGER, n INTEGER, PRIMARY KEY (order_id, sku));
       CREATE TABLE IF NOT EXISTS moves (key TEXT PRIMARY KEY, order_id INTEGER, sku TEXT, by INTEGER, qty INTEGER, n INTEGER);
       CREATE TABLE IF NOT EXISTS mark (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER);`);
     this.db.prepare('INSERT OR IGNORE INTO mark VALUES (1, ?)').run(start);
   }
 
-  receive({ order }) { this.db.prepare('INSERT OR IGNORE INTO todo VALUES (?)').run(order.id); }
+  // `news` goes up each time, so a message that comes while the store is being asked is not lost.
+  receive({ order }) { this.db.prepare('INSERT INTO todo VALUES (?, 1) ON CONFLICT DO UPDATE SET news = news + 1').run(order.id); }
 
-  work() {
-    this.finishMoves();
-    for (const { order_id } of this.db.prepare('SELECT order_id FROM todo').all()) {
-      const order = this.shop.order(order_id);
+  /** Run one at a time: wait for the last call to end before the next. */
+  async work() {
+    await this.finishMoves();
+    for (const { order_id, news } of this.db.prepare('SELECT order_id, news FROM todo').all()) {
+      const order = await this.shop.order(order_id);
       if (order) for (const [sku, qty] of Object.entries(wanted(order))) {
         const had = this.db.prepare('SELECT qty, n FROM done WHERE order_id = ? AND sku = ?').get(order_id, sku) ?? { qty: 0, n: 0 };
         // A move that is still waiting for its answer must finish before the next one for the same line.
@@ -66,15 +73,15 @@ export class Careful {
         if (open || had.qty === qty) continue;
         this.db.prepare('INSERT INTO moves VALUES (?, ?, ?, ?, ?, ?)').run(`${order_id}:${sku}:${had.n + 1}`, order_id, sku, had.qty - qty, qty, had.n + 1);
       }
-      this.finishMoves();
+      await this.finishMoves();
       const left = this.db.prepare('SELECT 1 FROM moves WHERE order_id = ?').get(order_id);
-      if (!left) this.db.prepare('DELETE FROM todo WHERE order_id = ?').run(order_id);
+      if (!left) this.db.prepare('DELETE FROM todo WHERE order_id = ? AND news = ?').run(order_id, news);
     }
   }
 
-  finishMoves() {
+  async finishMoves() {
     for (const m of this.db.prepare('SELECT * FROM moves').all()) {
-      try { this.stock.move({ sku: m.sku, by: m.by, key: m.key }); } catch { continue; }
+      try { await this.stock.move({ sku: m.sku, by: m.by, key: m.key }); } catch { continue; }
       this.db.exec('BEGIN');
       this.db.prepare('INSERT OR REPLACE INTO done VALUES (?, ?, ?, ?)').run(m.order_id, m.sku, m.qty, m.n);
       this.db.prepare('DELETE FROM moves WHERE key = ?').run(m.key);
@@ -82,11 +89,11 @@ export class Careful {
     }
   }
 
-  sweep(now) {
+  async sweep(now) {
     const { at } = this.db.prepare('SELECT at FROM mark').get();
     if (now - at < this.every) return;
-    this.shop.subscribed = true; // Shopify removes a webhook after repeated failures, so ask for it again.
-    for (const id of this.shop.updatedSince(at - this.overlap)) this.receive({ order: { id } });
+    await this.shop.subscribe(); // Shopify removes a webhook after repeated failures, so ask for it again.
+    for (const id of await this.shop.updatedSince(at - this.overlap)) this.receive({ order: { id } });
     this.db.prepare('UPDATE mark SET at = ?').run(now);
   }
 

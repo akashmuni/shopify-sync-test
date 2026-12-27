@@ -29,6 +29,7 @@ You need Node 24 or newer. There is nothing to install.
 ```
 npm start   # the whole test, under a minute
 npm test    # the checks on the test itself
+npm run live   # the same three versions on a real development store (see below)
 ```
 
 ## The three versions
@@ -53,7 +54,9 @@ All three are in [`src/sync.mjs`](src/sync.mjs) and check the signature first.
 
 The store and the stock system here are small stand-ins, so anyone can run this without an account. The orders are made up. Three things follow [Shopify's documents](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries), read on 28 December 2026: the message headers, the signature, and the retries (8 more tries over 4 hours, then a webhook that was set up through the Admin API is removed). The gaps between tries are my guess, because Shopify doesn't publish them.
 
-It has not been run against a real Shopify store yet. The result will be added here when it has, whatever it shows.
+`npm run live` runs the same three versions on a real development store, with real orders and real webhooks. It has been rehearsed against a pretend store only (`test/live.test.mjs`). The real result will be added here when it has run, whatever it shows. To try it, make an app in the Shopify Dev Dashboard with the product, order and order edit scopes, install it on an empty development store, and set `SHOPIFY_SHOP`, `SHOPIFY_CLIENT_ID` and `SHOPIFY_CLIENT_SECRET`. It opens a temporary public address through localhost.run, and removes its webhooks when it ends.
+
+Getting it ready for a real store turned up a fault in my own careful version. If a second message about an order came while it was still asking the store about the first one, the second was forgotten until the next 15 minute check. That is fixed, and there is a test for it.
 
 In the "new id" row, `X-Shopify-Event-Id` would show that both messages come from one event. Shopify describes it as a way to link messages, not to skip them, so the second version doesn't use it. It would not help with late or missing messages either.
 

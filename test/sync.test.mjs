@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { play } from '../src/run.mjs';
 import { Shop, sign } from '../src/shop.mjs';
 import { StockSystem } from '../src/stock.mjs';
-import { Careful, genuine } from '../src/sync.mjs';
+import { Careful, genuine, wanted } from '../src/sync.mjs';
 
 test('the plan has exactly 200 changes and is the same every time', () => {
   const a = Shop.plan({ count: 200, seed: 3, start: 0 }), b = Shop.plan({ count: 200, seed: 3, start: 0 });
@@ -45,23 +45,38 @@ test('its known weak spot: a stock system that cannot spot a repeat', async () =
   assert.ok((await play('careful', 'noKeys')).unitsOff > 0);
 });
 
-test('stopped between sending a move and hearing back, it does not count twice', () => {
+test('a message that comes while the store is being asked is not lost', async () => {
+  let qty = 2, app;
+  const at = (n) => ({ id: 1, cancelled_at: null, line_items: [{ sku: 'SKU-01', current_quantity: n }] });
+  const stock = new StockSystem({ initial: 10 });
+  const shop = { subscribe() {}, async order() { const seen = at(qty); if (qty === 2) { qty = 5; app.receive({ order: at(5) }); } return seen; } };
+  app = new Careful({ shop, stock, start: 0 });
+  app.receive({ order: at(2) });
+  await app.work(); await app.work(); app.close();
+  assert.equal(stock.stock['SKU-01'], 5);
+});
+
+test('the same product on two lines is added up', () => {
+  assert.deepEqual(wanted({ cancelled_at: null, line_items: [{ sku: 'A', current_quantity: 1 }, { sku: 'A', current_quantity: 2 }] }), { A: 3 });
+});
+
+test('stopped between sending a move and hearing back, it does not count twice', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sync-test-')), file = join(dir, 's.db');
   const shop = new Shop({ secret: 's', start: 0 }), order = { id: 1, updated_at: new Date(0).toISOString(), cancelled_at: null, line_items: [{ sku: 'SKU-01', current_quantity: 3 }] };
   shop.apply({ order });
   let lose = true;
   const stock = new StockSystem({ initial: 10, loseAnswer: () => lose });
   let app = new Careful({ shop, stock, file, start: 0 });
-  app.receive({ order }); app.work(); app.close();
+  app.receive({ order }); await app.work(); app.close();
   assert.equal(stock.stock['SKU-01'], 7);
   lose = false;
   app = new Careful({ shop, stock, file, start: 0 });
-  app.work(); app.work(); app.close();
+  await app.work(); await app.work(); app.close();
   assert.equal(stock.stock['SKU-01'], 7);
   // The next change still gets through.
   shop.apply({ order: { ...order, cancelled_at: new Date(1).toISOString() } });
   app = new Careful({ shop, stock, file, start: 0 });
-  app.receive({ order }); app.work(); app.close();
+  app.receive({ order }); await app.work(); app.close();
   assert.equal(stock.stock['SKU-01'], 10);
   rmSync(dir, { recursive: true });
 });
