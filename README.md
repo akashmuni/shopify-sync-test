@@ -55,7 +55,7 @@ The store and the stock system here are small stand-ins, so anyone can run this 
 
 It has not been run against a real Shopify store yet. The result will be added here when it has, whatever it shows.
 
-In the "new id" row, remembering `X-Shopify-Event-Id` as well would help the second version. It would not help with late or missing messages.
+In the "new id" row, `X-Shopify-Event-Id` would show that both messages come from one event. Shopify describes it as a way to link messages, not to skip them, so the second version doesn't use it. It would not help with late or missing messages either.
 
 ## More
 
