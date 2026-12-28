@@ -38,10 +38,32 @@ Good to know about this run: the orders were made through Shopify's API, not by 
 | Stock system does the work, but 1 in 10 answers is lost | 12 of 12 wrong, 633 units | 12 of 12 wrong, 633 units | 10 of 12 wrong, 57 units | All right |
 | The same, and the stock system cannot spot a repeat | 12 of 12 wrong, 633 units | 12 of 12 wrong, 633 units | 10 of 12 wrong, 57 units | 8 of 12 wrong, 45 units |
 | App stops for 2 minutes, 10 times | 12 of 12 wrong, 533 units | 12 of 12 wrong, 533 units | All right | All right |
-| App is down for 5 hours, and Shopify removes the webhook | 11 of 12 wrong, 100 units | 11 of 12 wrong, 100 units | 12 of 12 wrong, 180 units | All right |
-| Everything at once | 12 of 12 wrong, 133 units | 11 of 12 wrong, 106 units | 12 of 12 wrong, 174 units | All right |
+| App is down for 5 hours, and Shopify removes the webhook | 12 of 12 wrong, 110 units | 12 of 12 wrong, 110 units | 12 of 12 wrong, 178 units | All right |
+| Everything at once | 12 of 12 wrong, 93 units | 12 of 12 wrong, 89 units | 12 of 12 wrong, 179 units | All right |
 
-"All right" means every product had the correct stock at the end. I ran the same test with 20 other sets of orders. The careful version came out the same every time. Compares was right in 15 of the 20 when messages repeated, and in 19 of the 20 when the app stopped for short times. All numbers are in [RESULTS.md](RESULTS.md).
+"All right" means every product had the correct stock at the end. I ran the same test with 20 other sets of orders. The careful version came out the same every time. Compares was right in 15 of the 20 when messages repeated. All numbers are in [RESULTS.md](RESULTS.md).
+
+## When Shopify tries again
+
+Shopify says it tries a failed message 8 more times over 4 hours. I couldn't find the times in its documents, so I measured them. Five webhooks on a test store pointed at an address that always answered "503". I made three products, which gave 15 messages, and every one followed the same pattern:
+
+| Try | After the first one |
+|---|---|
+| 2 | 1 second |
+| 3 | 1 minute |
+| 4 | 3 minutes |
+| 5 | 8 minutes |
+| 6 | 30 minutes |
+| 7 | 1 hour |
+| 8 | 2 hours |
+| 9, the last | 4 hours |
+
+- **A short restart is fine.** Four of the eight tries come in the first 8 minutes.
+- **After that the gaps are long.** If your app comes back 65 minutes after a message failed, that message comes again almost an hour later. Ask the store what changed as soon as you are back.
+- **The message id stayed the same** on every try.
+- **The webhooks were still listed more than 40 minutes after the last try.** Shopify's documents say they are removed after 8 failures in a row, so don't count on either.
+
+This was one store on one day, with `products/create` messages, and Shopify can change it. The times are in [`retry-times.json`](retry-times.json).
 
 ## Run it
 
@@ -74,7 +96,7 @@ All four are in [`src/sync.mjs`](src/sync.mjs) and check the signature first.
 
 ## What is real and what is not
 
-The orders are made up, and the stock system is a small stand-in in both tests. In `npm start` the store is a stand-in too, so anyone can run it without an account. It sends its messages the way the real store did. The headers, the signature and the number of retries (8 more tries over 4 hours, then a webhook that was set up through the Admin API is removed) follow [Shopify's documents](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries), read on 28 December 2026. The gaps between tries are my guess, because Shopify doesn't publish them. I am timing them now.
+The orders are made up, and the stock system is a small stand-in in both tests. In `npm start` the store is a stand-in too, so anyone can run it without an account. It sends its messages the way the real store did. The headers, the signature and the number of retries (8 more tries over 4 hours, then a webhook that was set up through the Admin API is removed) follow [Shopify's documents](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries), read on 28 December 2026. The times between tries are the ones I measured, above.
 
 My first pretend store sent only one message for a new order, so the simple version looked fine when nothing went wrong. The real store showed that was too kind.
 

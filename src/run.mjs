@@ -8,8 +8,8 @@ import { StockSystem } from './stock.mjs';
 import { Simple, RemembersIds, Compares, Careful, genuine } from './sync.mjs';
 
 const SECRET = 'test-secret-not-a-real-one', START = Date.UTC(2026, 11, 28, 4), INITIAL = 1000, EVENTS = 200;
-// Shopify tries 8 more times over 4 hours. The exact gaps are not published, so these are a guess that adds up to 4 hours.
-const RETRY = [1, 2, 5, 12, 25, 45, 60, 90].map((m) => m * MINUTE);
+// When Shopify tries again, counted from the first try. Timed on a real test store on 28 December 2026: 15 messages, all on this pattern.
+const RETRY = [1 / 60, 1, 3, 8, 30, 60, 120, 240].map((m) => m * MINUTE);
 
 export const FAULTS = {
   clean: { name: 'Nothing goes wrong' },
@@ -81,7 +81,7 @@ export async function play(version, fault, { seed = 7, http = false } = {}) {
       if (!d.fake && d.tries === 0 && !shop.subscribed) continue;
       if (isDown) {
         if (d.fake) continue;
-        if (d.tries < RETRY.length) queue.push({ ...d, at: now + RETRY[d.tries], tries: d.tries + 1 }); else shop.subscribed = false;
+        if (d.tries < RETRY.length) queue.push({ ...d, first: d.first ?? now, at: (d.first ?? now) + RETRY[d.tries], tries: d.tries + 1 }); else shop.subscribed = false;
         continue;
       }
       const m = shop.message(d.e, d.id ? { 'x-shopify-webhook-id': d.id } : {});
